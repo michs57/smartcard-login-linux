@@ -1,0 +1,60 @@
+#!/usr/bin/python3 -I
+"""PIN-Fenster fuer das SmartCard-Modul. Aufruf durch das Modul: pin-fenster <Programm> <Restversuche> <0|1 = vorige PIN falsch>
+Gibt "OK\\n<PIN>" auf stdout (Pipe zum Modul) aus, bei Abbruch nichts. Speichert und protokolliert nichts."""
+import os,sys
+try: os.closerange(3,1024)
+except OSError: pass
+import resource; resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+import gi; gi.require_version("Gtk","3.0"); gi.require_version("Gdk","3.0")
+from gi.repository import Gtk,Gdk,GLib
+CSS=b"""
+window.pin{background:#ffffff;color:#1b2524}
+.pin label{color:#1b2524}
+.pin .titel{font-size:19px;font-weight:700}
+.pin .text{font-size:14px;color:#51605d}
+.pin .feldname{font-size:13px;font-weight:600}
+.pin .klein{font-size:12px;color:#6a7875}
+.pin entry{font-size:20px;letter-spacing:3px;min-height:46px;padding:0 12px;border-radius:9px;border:1px solid #aebbb7;background:#fff;color:#1b2524;box-shadow:none;caret-color:#0d6b5c}
+.pin entry:focus{border-color:#0d6b5c;box-shadow:0 0 0 3px rgba(13,107,92,.18)}
+.pin entry.falsch{border-color:#b3372b}
+.pin entry image{color:#51605d}
+.pin .fehler{background:#fcedeb;border-radius:9px;padding:10px 12px}
+.pin .fehler label{color:#8c261c;font-size:13px;font-weight:600}
+.pin button{min-height:42px;padding:0 20px;border-radius:9px;font-size:14px;font-weight:600;background:#eef2f1;color:#1b2524;border:none;box-shadow:none;text-shadow:none}
+.pin button label{color:inherit}
+.pin button:hover{background:#e0e7e5}
+.pin button.haupt{background:#0d6b5c;color:#fff}
+.pin button.haupt label{color:#fff}
+.pin button.haupt:hover{background:#0a5548}
+.pin button.haupt:disabled{background:#b9cbc6}
+.pin button:focus{outline:2px solid #0d6b5c;outline-offset:2px}
+.pin .marke{background:#0d6b5c;border-radius:12px;min-width:46px;min-height:46px}
+.pin .marke image{color:#fff}
+"""
+def lab(t,k): l=Gtk.Label(label=t,xalign=0); l.set_line_wrap(True); l.set_max_width_chars(44); l.get_style_context().add_class(k); return l
+class Fenster(Gtk.Window):
+    def __init__(s,prog,rest,falsch):
+        super().__init__(title="SmartCard: PIN eingeben"); s.pin=None
+        p=Gtk.CssProvider(); p.load_from_data(CSS); Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),p,Gtk.STYLE_PROVIDER_PRIORITY_USER)
+        s.get_style_context().add_class("pin"); s.set_resizable(False); s.set_position(Gtk.WindowPosition.CENTER_ALWAYS); s.set_keep_above(True); s.set_icon_name("dialog-password"); s.set_type_hint(Gdk.WindowTypeHint.DIALOG)
+        b=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=0); b.set_border_width(24); b.set_size_request(400,-1); s.add(b)
+        k=Gtk.Box(spacing=14); m=Gtk.Box(); m.get_style_context().add_class("marke"); m.set_valign(Gtk.Align.START); i=Gtk.Image.new_from_icon_name("changes-prevent-symbolic",Gtk.IconSize.LARGE_TOOLBAR); m.set_center_widget(i); k.pack_start(m,False,False,0)
+        t=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=3); t.add(lab("Mit SmartCard anmelden","titel")); t.add(lab(f"{prog} möchte deinen Stick für eine Anmeldung verwenden.","text")); k.pack_start(t,True,True,0); b.pack_start(k,False,False,0)
+        if falsch:
+            f=Gtk.Box(); f.get_style_context().add_class("fehler"); f.add(lab(f"Die PIN war nicht richtig. Noch {rest} Versuche.","fehlertext")); f.set_margin_top(18); b.pack_start(f,False,False,0)
+        n=Gtk.Label(label="_PIN",xalign=0,use_underline=True); n.get_style_context().add_class("feldname"); n.set_margin_top(20); b.pack_start(n,False,False,0)
+        e=s.e=Gtk.Entry(); e.set_margin_top(6); e.set_visibility(False); e.set_max_length(16); e.set_input_purpose(Gtk.InputPurpose.PIN); e.set_input_hints(Gtk.InputHints.NO_SPELLCHECK|Gtk.InputHints.PRIVATE if hasattr(Gtk.InputHints,"PRIVATE") else Gtk.InputHints.NO_SPELLCHECK); n.set_mnemonic_widget(e)
+        e.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY,"view-reveal-symbolic"); e.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY,"PIN anzeigen oder verbergen"); e.connect("icon-press",lambda w,*a: w.set_visibility(not w.get_visibility()))
+        if falsch: e.get_style_context().add_class("falsch")
+        b.pack_start(e,False,False,0)
+        h=lab("Nach zu vielen falschen Eingaben sperrt sich die Karte." if rest>=5 else f"Achtung: Nur noch {rest} Versuche, dann sperrt sich die Karte.","klein"); h.set_margin_top(8); b.pack_start(h,False,False,0)
+        z=Gtk.Box(spacing=10,homogeneous=True); z.set_margin_top(22); a=Gtk.Button(label="Abbrechen"); o=s.o=Gtk.Button(label="Anmelden"); o.get_style_context().add_class("haupt"); o.set_sensitive(False); z.pack_start(a,True,True,0); z.pack_start(o,True,True,0); b.pack_start(z,False,False,0)
+        e.connect("changed",lambda w:o.set_sensitive(4<=len(w.get_text().encode())<=16)); e.connect("activate",lambda w:o.get_sensitive() and s.fertig()); o.connect("clicked",lambda w:s.fertig()); a.connect("clicked",lambda w:Gtk.main_quit())
+        s.connect("destroy",lambda w:Gtk.main_quit()); s.connect("key-press-event",lambda w,ev:Gtk.main_quit() if ev.keyval==Gdk.KEY_Escape else None); GLib.timeout_add_seconds(120,Gtk.main_quit)
+        s.show_all(); e.grab_focus(); s.present_with_time(Gdk.CURRENT_TIME)
+    def fertig(s): s.pin=s.e.get_text(); s.e.set_text(""); s.hide(); Gtk.main_quit()
+def main():
+    prog=(sys.argv[1] if len(sys.argv)>1 else "Der Browser")[:40]; rest=int(sys.argv[2]) if len(sys.argv)>2 else 8; falsch=len(sys.argv)>3 and sys.argv[3]=="1"
+    w=Fenster(prog,rest,falsch); Gtk.main()
+    if w.pin: sys.stdout.write("OK\n"+w.pin); sys.stdout.flush()
+if __name__=="__main__": main()

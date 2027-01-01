@@ -1,0 +1,33 @@
+#!/usr/bin/python3 -I
+"""Prueft ohne PIN, ob der eingesteckte Stick zum Modul passt. Liest nur oeffentliche Zertifikate.
+Ende: 0 = passt, 2 = keine Karte, 3 = andere Kartenart, 4 = kein gueltiges Anmeldezertifikat"""
+import ctypes as c,os,re,sys
+os.environ["SCL_KEIN_FENSTER"]="1"; UL=c.c_ulong; V=c.c_void_p; ref=lambda x:c.cast(c.byref(x),V)
+so=os.path.abspath(sys.argv[1]); L=c.CDLL(so); P=L if hasattr(L,"SCardListReaders") and len(sys.argv)>2 else c.CDLL("libpcsclite.so.1")
+class RS(c.Structure): _fields_=[("n",c.c_char_p),("u",V),("cur",UL),("ev",UL),("l",UL),("atr",c.c_ubyte*33)]
+h=c.c_long(); n=UL(0); atr=[]
+if P.SCardEstablishContext(UL(2),None,None,c.byref(h))==0 and P.SCardListReaders(h,None,None,c.byref(n))==0:
+    b=c.create_string_buffer(n.value); P.SCardListReaders(h,None,b,c.byref(n))
+    for r in filter(None,b.raw.split(b"\0")):
+        s=RS(r,None,0,0,0)
+        if P.SCardGetStatusChange(h,UL(0),c.byref(s),UL(1))==0 and s.ev&0x20: atr.append(bytes(s.atr[:s.l]))
+if not atr: print("  [!]   Keine Karte gefunden. Bitte den Stick einstecken (oder neu einstecken)."); sys.exit(2)
+if not any(a.startswith(bytes.fromhex("3BBF96008131FE5D00640411")) for a in atr):
+    print("  [!]   Dieser Stick hat eine andere Kartenart. Das Modul müsste dafür angepasst werden."); print("        Kennung für die Fachperson (ATR):",atr[0].hex(" ").upper()); sys.exit(3)
+p=V(); L.C_GetFunctionList(c.byref(p)); fl=(V*69).from_address(p.value)
+def call(i,*a): return c.CFUNCTYPE(UL,*[type(x) if isinstance(x,c._SimpleCData) else V for x in a])(fl[i+1])(*a)
+class A(c.Structure): _fields_=[("t",UL),("v",V),("l",UL)]
+call(0,V(0)); s=UL(0); found=[]
+if call(12,UL(1),UL(4),V(0),V(0),ref(s))==0:
+    for o in range(1,25,3):
+        def get(t):
+            a=A(t,None,0)
+            if call(24,s,UL(o),ref(a),UL(1)): return None
+            b=c.create_string_buffer(a.l); a.v=c.cast(b,V); call(24,s,UL(o),ref(a),UL(1)); return b.raw
+        d=get(0x11)
+        if d: t=re.findall(rb"\x17\x0d(\d{12})Z",d)[1].decode(); found.append((get(0x102)[0],get(3).decode().replace("Anmeldung ",""),f"{t[4:6]}.{t[2:4]}.20{t[:2]}"))
+call(1,V(0))
+if not found: print("  [!]   Passende Kartenart, aber kein gültiges Anmeldezertifikat. Vielleicht ist es abgelaufen."); sys.exit(4)
+print("  [ok]  Der Stick passt (ohne PIN geprüft)")
+for k,i,e in found: print(f"  [ok]  Zertifikat zum Anmelden: {i}, gültig bis {e}")
+if found[0][0]>>4!=0xA: print("  [!]   Das übliche Zertifikat fehlt. Die Anmeldung ist mit diesen nicht erprobt.")
