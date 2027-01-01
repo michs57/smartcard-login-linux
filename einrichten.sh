@@ -65,3 +65,4 @@ for f in "${F[@]}"; do
   { ohne_block "$f"; printf 'library=%s\nname=%s\n\n\n' "$SO" "$NAME"; } | schreibe "$f" && ok "eingetragen: $(art "$f")" || ende "Konnte $f nicht ändern. Sicherung: $f.vor-smartcard-login"
 done
 echo; echo "Fertig. Stick einstecken, Browser starten und bei DATEV \"SmartCard / mIDentity\" wählen."
+echo "Private Bastelei ohne Gewähr, kein Produkt der DATEV eG. Nutzung auf eigene Gefahr."
